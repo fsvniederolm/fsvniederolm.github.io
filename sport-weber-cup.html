@@ -5,11 +5,29 @@
 .trainer-names{display:grid;gap:4px;padding:3px 0 7px 16px}.trainer-name{font-size:13px;overflow-wrap:anywhere;white-space:normal!important;font-weight:500!important}
 
 #cupPrint{display:none}
+@media screen{
+body.cup-preview>header,body.cup-preview>main{display:none!important}
+body.cup-preview #cupPrint{display:block;background:white;color:#171717;color-scheme:light;overflow:auto;padding:16px;min-height:100vh;font:14px Arial,sans-serif}
+#cupPrint .print-toolbar{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:16px;position:sticky;left:0}
+#cupPrint .print-sheet{width:283mm;background:white}
+#cupPrint .print-head{display:flex;align-items:center;gap:4mm;border-bottom:1.5mm solid #c81020;padding-bottom:2mm;margin-bottom:2mm}
+#cupPrint .print-head img{width:17mm;height:17mm;object-fit:contain}
+#cupPrint .print-meta{margin-left:auto;text-align:right;font-size:12px}
+#cupPrint table{border-collapse:collapse;table-layout:fixed;width:100%;font-size:12px;line-height:1.15}
+#cupPrint th{background:#242424;color:white;text-align:left;padding:6px}
+#cupPrint td{padding:5px;vertical-align:top;border-bottom:1px solid #ccc;overflow-wrap:anywhere}
+#cupPrint tr:nth-child(even) td{background:#f4f4f4}
+#cupPrint tr.new-day td{border-top:2px solid #c81020}
+#cupPrint .print-team,#cupPrint .print-open{color:#b60e1b;font-weight:bold}
+#cupPrint .print-time{font-weight:bold}
+#cupPrint .print-foot{display:flex;justify-content:space-between;margin-top:8px;font-size:11px}
+}
+
 @media print{
 @page{size:A4 landscape;margin:7mm}
 html,body{margin:0!important;padding:0!important;background:white!important;color:#171717!important;color-scheme:light}
-body>header,body>main{display:none!important}
-#cupPrint{display:block!important;width:283mm;height:196mm;overflow:hidden;font-family:Arial,sans-serif;color:#171717;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+body>header,body>main,#cupPrint .print-toolbar{display:none!important}
+body.cup-preview #cupPrint{display:block!important;width:283mm;height:196mm;overflow:hidden;font-family:Arial,sans-serif;color:#171717;print-color-adjust:exact;-webkit-print-color-adjust:exact}
 #cupPrint .print-sheet{width:283mm;transform-origin:top left}
 #cupPrint .print-head{display:flex;align-items:center;gap:4mm;border-bottom:1.5mm solid #c81020;padding-bottom:2mm;margin-bottom:2mm}
 #cupPrint .print-head img{width:17mm;height:17mm;object-fit:contain}
@@ -83,9 +101,21 @@ async function printCup(){
    for(let i=0;i<3;i++){const c=el('td');const label=shiftLabel(r,i).split(' · ')[1]||'Zeit offen';c.append(el('div',label,'print-time'),person(r,3+i*3,'V: '),person(r,4+i*3,'V: '),person(r,5+i*3,'K: '));tr.append(c)}
    tb.append(tr);
   }table.append(tb);sheet.append(table);const foot=el('div',null,'print-foot');foot.append(el('span','V = Verkauf · K = Kasse'),el('span','Interner Dienstplan · FSV Nieder-Olm'));sheet.append(foot);
-  await logo.decode();
-  const fit=()=>{sheet.style.transform='none';const ratio=Math.min(1,root.clientHeight/sheet.scrollHeight);sheet.style.transform='scale('+ratio+')'};
-  const mq=window.matchMedia('print');const onPrint=()=>{if(mq.matches)fit()};mq.addEventListener('change',onPrint);window.addEventListener('beforeprint',fit);try{window.print()}finally{window.removeEventListener('beforeprint',fit);mq.removeEventListener('change',onPrint)}
+  logo.addEventListener('error',()=>{logo.hidden=true});
+  const toolbar=el('div',null,'print-toolbar');
+  const print=el('button','Drucken / als PDF speichern','primary');print.type='button';
+  const back=el('button','Zurück zur Turnierübersicht');back.type='button';
+  const hint=el('div','DIN A4 · Querformat · Im Druckdialog Kopf- und Fußzeilen deaktivieren.');
+  toolbar.append(print,back,hint);root.prepend(toolbar);
+  root.removeAttribute('aria-hidden');document.body.classList.add('cup-preview');
+  window.scrollTo(0,0);
+  const fit=()=>{sheet.style.transform='none';if(root.clientHeight&&sheet.scrollHeight){const ratio=Math.min(1,root.clientHeight/sheet.scrollHeight);sheet.style.transform='scale('+ratio+')'}};
+  const reset=()=>{sheet.style.transform='none'};
+  const mq=window.matchMedia('print');const onPrint=()=>{if(mq.matches)fit();else reset()};
+  window.addEventListener('beforeprint',fit);window.addEventListener('afterprint',reset);
+  if(mq.addEventListener)mq.addEventListener('change',onPrint);else if(mq.addListener)mq.addListener(onPrint);
+  print.onclick=()=>{try{window.print()}catch(e){alert('Druckdialog konnte nicht geöffnet werden: '+e.message)}};
+  back.onclick=()=>{window.removeEventListener('beforeprint',fit);window.removeEventListener('afterprint',reset);if(mq.removeEventListener)mq.removeEventListener('change',onPrint);else if(mq.removeListener)mq.removeListener(onPrint);document.body.classList.remove('cup-preview');root.setAttribute('aria-hidden','true');root.replaceChildren();};
  }catch(e){alert('PDF-Plan konnte nicht erstellt werden: '+e.message)}finally{btn.disabled=false}
 }
 $('pdfBtn').onclick=printCup;
