@@ -79,6 +79,35 @@ $('editor').addEventListener('input',e=>{dirty=true;if(donationKeys.includes(e.t
 async function save(final){if(busy||!current)return;const helfer=Array.from({length:12},(_,i)=>i>=3&&!own(current)?current.helfer[i]:$('helper'+i).value.trim());if(final&&(!helfer.every(Boolean)||!$('confirm').checked)){$('message').textContent='Bitte alle zwölf Posten besetzen und die Zusagen bestätigen.';return}const changed=helfer.some((v,i)=>v!==current.helfer[i]);const termChanged=isAdmin&&($('date').value!==(current.datum||'')||$('start').value!==(current.beginn?.slice(0,5)||'')||$('end').value!==(current.ende?.slice(0,5)||''));const payload={helfer,bemerkung:own(current)?$('notes').value.trim():current.bemerkung,bestaetigt:final||(!changed&&!termChanged&&current.bestaetigt&&helfer.every(Boolean)),version:current.version+1};if(own(current))for(const k of donationKeys)payload[k]=$(k).checked;if(isAdmin)Object.assign(payload,{datum:$('date').value||null,beginn:$('start').value||null,ende:$('end').value||null});if(isAdmin&&(!payload.datum||!payload.beginn||!payload.ende||payload.ende<=payload.beginn)){$('message').textContent='Bitte einen gültigen Turniertermin mit Ende nach Beginn angeben.';return}busy=true;const controls=[...$('editor').querySelectorAll('input,textarea,button')];controls.forEach(x=>x.disabled=true);try{const {data,error}=await sb.from('sport_weber_cup').update(payload).eq('turnier',current.turnier).eq('version',current.version).select().maybeSingle();if(error)throw error;if(!data)throw Error('Der Plan wurde inzwischen geändert oder der Zugriff fehlt. Bitte Seite neu laden.');rows=rows.map(r=>r.turnier===data.turnier?data:r);open(data);options();$('message').textContent=final?'Verbindlich fertiggemeldet.':'Zwischenstand gespeichert.'}catch(e){$('message').textContent='Speichern fehlgeschlagen: '+e.message}finally{busy=false;controls.forEach(x=>{x.disabled=(x.id.startsWith("helper")&&Number(x.id.slice(6))>=3||["notes","confirm",...donationKeys].includes(x.id))&&!own(current)})}}
 $('editor').onsubmit=e=>{e.preventDefault();save(false)};$('finish').onclick=()=>save(true);
 
+// Generate a standalone, single-page A4 landscape PDF locally, without window.print().
+async function makeCupPdf(data, logo){
+ const c=document.createElement('canvas');c.width=3508;c.height=2480;const g=c.getContext('2d');
+ g.scale(3.508,3.508);const W=1000,H=2480/3.508;
+ g.fillStyle='#fff';g.fillRect(0,0,W,H);
+ const font=(size,bold=false)=>{g.font=(bold?'bold ':'')+size+'px Arial, sans-serif'};
+ const text=(v,x,y,size=10,bold=false,color='#171717')=>{font(size,bold);g.fillStyle=color;g.fillText(v,x,y)};
+ if(!logo.complete){await new Promise(resolve=>{logo.addEventListener('load',resolve,{once:true});logo.addEventListener('error',resolve,{once:true});setTimeout(resolve,3000)})}
+ if(logo.naturalWidth){const f=Math.min(53/logo.naturalWidth,53/logo.naturalHeight);g.drawImage(logo,24,17,logo.naturalWidth*f,logo.naturalHeight*f)}
+ text('SPORT WEBER CUP 2027',88,38,25,true,'#b81020');text('FSV Nieder-Olm · Dienstübersicht',88,57,13,true);
+ text('Stand: '+new Date().toLocaleString('de-DE',{timeZone:'Europe/Berlin',dateStyle:'short',timeStyle:'short'}),735,35,10);
+ text(data.reduce((n,r)=>n+count(r),0)+'/120 Helferposten besetzt',735,52,10,true);
+ g.fillStyle='#b81020';g.fillRect(24,70,952,4);
+ const widths=[132,158,142,173,173,174], xs=[24];widths.forEach(w=>xs.push(xs.at(-1)+w));
+ const headers=['Turnier / Termin','Turnierleitung','Springer / Ordnung','Schicht 1','Schicht 2','Schicht 3'];
+ const wrap=(v,w,size,bold)=>{font(size,bold);const out=[];let line='';for(const ch of String(v)){if(g.measureText(line+ch).width>w&&line){const k=line.lastIndexOf(' ');if(k>0){out.push(line.slice(0,k));line=line.slice(k+1)+ch}else{out.push(line);line=ch}}else line+=ch}out.push(line);return out};
+ const person=(r,i,p='')=>{const v=String(r.helfer?.[i]??'').trim();return [p+(v||'OFFEN'),false,v?'#171717':'#b81020']};
+ const entries=data.map(r=>{const cols=[[[name(r.turnier),true,'#b81020'],[r.datum?r.datum.split('-').reverse().join('.'):'Datum offen'],[(r.beginn?.slice(0,5)||'–')+'–'+(r.ende?.slice(0,5)||'–')]], [person(r,0),person(r,1)],[person(r,2)]];for(let i=0;i<3;i++)cols.push([[shiftLabel(r,i).split(' · ')[1]||'Zeit offen',true],person(r,3+i*3,'V: '),person(r,4+i*3,'V: '),person(r,5+i*3,'K: ')]);return cols});
+ let size=12, layout, heights;do{layout=entries.map(cols=>cols.map((lines,i)=>lines.flatMap(([v,bold,color])=>wrap(v,widths[i]-12,size,bold).map(t=>[t,bold,color]))));heights=layout.map(cols=>Math.max(46,Math.max(...cols.map(a=>a.length))*(size+2)+10));if(heights.reduce((a,b)=>a+b,0)<=565)break;size-=0.5}while(size>=3);
+ const total=heights.reduce((a,b)=>a+b,0), scale=Math.min(1,565/total);
+ g.fillStyle='#202020';g.fillRect(24,82,952,23);headers.forEach((v,i)=>text(v,xs[i]+6,97,11,true,'#fff'));
+ g.save();g.translate(0,105);g.scale(1,scale);let y=0;
+ layout.forEach((cols,i)=>{const h=heights[i];g.fillStyle=i%2?'#fff':'#f1f2f3';g.fillRect(24,y,952,h);if(i===0||data[i].datum!==data[i-1].datum){g.fillStyle='#b81020';g.fillRect(24,y,952,1.5)}cols.forEach((lines,j)=>{lines.forEach(([v,bold,color],k)=>text(v,xs[j]+6,y+size+5+k*(size+2),size,bold,color));g.strokeStyle='#d5d5d5';g.beginPath();g.moveTo(xs[j],y);g.lineTo(xs[j],y+h);g.stroke()});y+=h});g.restore();
+ text('V = Verkauf · K = Kasse',24,H-15,10);text('Interner Dienstplan · FSV Nieder-Olm',760,H-15,10);
+ const jpeg=Uint8Array.from(atob(c.toDataURL('image/jpeg',0.96).split(',')[1]),x=>x.charCodeAt(0));
+ const enc=new TextEncoder(), parts=[], offsets=[0];let len=0;const add=v=>{const b=typeof v==='string'?enc.encode(v):v;parts.push(b);len+=b.length};const obj=(i,v)=>{offsets[i]=len;add(i+' 0 obj\n');add(v);add('\nendobj\n')};
+ add('%PDF-1.4\n');obj(1,'<< /Type /Catalog /Pages 2 0 R >>');obj(2,'<< /Type /Pages /Kids [3 0 R] /Count 1 >>');obj(3,'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 841.89 595.28] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>');offsets[4]=len;add('4 0 obj\n<< /Type /XObject /Subtype /Image /Width '+c.width+' /Height '+c.height+' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length '+jpeg.length+' >>\nstream\n');add(jpeg);add('\nendstream\nendobj\n');const stream='q\n841.89 0 0 595.28 0 0 cm\n/Im0 Do\nQ\n';obj(5,'<< /Length '+enc.encode(stream).length+' >>\nstream\n'+stream+'endstream');const xref=len;add('xref\n0 6\n0000000000 65535 f \n');for(let i=1;i<=5;i++)add(String(offsets[i]).padStart(10,'0')+' 00000 n \n');add('trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n'+xref+'\n%%EOF\n');return new Blob(parts,{type:'application/pdf'});
+}
+
 async function printCup(){
  if(!isAdmin||busy)return;
  const btn=$('pdfBtn');btn.disabled=true;
@@ -103,19 +132,15 @@ async function printCup(){
   }table.append(tb);sheet.append(table);const foot=el('div',null,'print-foot');foot.append(el('span','V = Verkauf · K = Kasse'),el('span','Interner Dienstplan · FSV Nieder-Olm'));sheet.append(foot);
   logo.addEventListener('error',()=>{logo.hidden=true});
   const toolbar=el('div',null,'print-toolbar');
-  const print=el('button','Drucken / als PDF speichern','primary');print.type='button';
+  const print=el('a','PDF herunterladen','primary');print.style.cssText='display:inline-block;background:#b81020;color:white;padding:12px;border-radius:8px;text-decoration:none';print.download='Sport-Weber-Cup-2027-Dienstplan.pdf';
+  const view=el('a','PDF öffnen');view.target='_blank';view.rel='noopener';view.style.cssText='color:#171717;padding:12px';
   const back=el('button','Zurück zur Turnierübersicht');back.type='button';
-  const hint=el('div','DIN A4 · Querformat · Im Druckdialog Kopf- und Fußzeilen deaktivieren.');
-  toolbar.append(print,back,hint);root.prepend(toolbar);
-  root.removeAttribute('aria-hidden');document.body.classList.add('cup-preview');
-  window.scrollTo(0,0);
-  const fit=()=>{sheet.style.transform='none';if(root.clientHeight&&sheet.scrollHeight){const ratio=Math.min(1,root.clientHeight/sheet.scrollHeight);sheet.style.transform='scale('+ratio+')'}};
-  const reset=()=>{sheet.style.transform='none'};
-  const mq=window.matchMedia('print');const onPrint=()=>{if(mq.matches)fit();else reset()};
-  window.addEventListener('beforeprint',fit);window.addEventListener('afterprint',reset);
-  if(mq.addEventListener)mq.addEventListener('change',onPrint);else if(mq.addListener)mq.addListener(onPrint);
-  print.onclick=()=>{try{window.print()}catch(e){alert('Druckdialog konnte nicht geöffnet werden: '+e.message)}};
-  back.onclick=()=>{window.removeEventListener('beforeprint',fit);window.removeEventListener('afterprint',reset);if(mq.removeEventListener)mq.removeEventListener('change',onPrint);else if(mq.removeListener)mq.removeListener(onPrint);document.body.classList.remove('cup-preview');root.setAttribute('aria-hidden','true');root.replaceChildren();};
+  const hint=el('div','PDF wird erstellt …');toolbar.append(back,hint);root.prepend(toolbar);
+  root.removeAttribute('aria-hidden');document.body.classList.add('cup-preview');window.scrollTo(0,0);
+  let url=null,closed=false;
+  back.onclick=()=>{closed=true;if(url)setTimeout(()=>URL.revokeObjectURL(url),60000);document.body.classList.remove('cup-preview');root.setAttribute('aria-hidden','true');root.replaceChildren()};
+  try{const pdf=await makeCupPdf(data,logo);if(closed)return;url=URL.createObjectURL(pdf);print.href=url;view.href=url;toolbar.prepend(print,view);hint.textContent='DIN A4 · Querformat · Eine Seite. PDF öffnen oder herunterladen.'}catch(e){hint.textContent='PDF-Erstellung fehlgeschlagen: '+e.message}
+
  }catch(e){alert('PDF-Plan konnte nicht erstellt werden: '+e.message)}finally{btn.disabled=false}
 }
 $('pdfBtn').onclick=printCup;
